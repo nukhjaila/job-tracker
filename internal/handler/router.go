@@ -1,21 +1,30 @@
 package handler
 
 import (
-	"job-tracker/internal/storage"
 	"net/http"
+
+	"job-tracker/internal/storage"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 )
 
-func NewRouter(st *storage.Storage) *http.ServeMux {
-	mux := http.NewServeMux()
+func NewRouter(st *storage.Storage) *gin.Engine {
+	binding.EnableDecoderDisallowUnknownFields = true
+
+	r := gin.Default()
 
 	h := NewApplicationHandler(st)
-	mux.HandleFunc("GET /api/applications", h.GetApplications)
-	mux.HandleFunc("POST /api/applications", h.CreateApplication)
-	mux.HandleFunc("DELETE /api/applications/{id}", h.DeleteApplication)
-	mux.HandleFunc("PATCH /api/applications/{id}/status", h.UpdateApplicationStatus)
-	mux.HandleFunc("PUT /api/applications/{id}", h.UpdateApplication)
+	api := r.Group("/api/applications")
+	{
+		api.GET("", h.GetApplications)
+		api.POST("", h.CreateApplication)
+		api.PUT("/:id", h.UpdateApplication)
+		api.PATCH("/:id/status", h.UpdateApplicationStatus)
+		api.DELETE("/:id", h.DeleteApplication)
+	}
 
-	mux.Handle("GET /", http.FileServer(http.Dir("web")))
+	r.NoRoute(gin.WrapH(http.FileServer(http.Dir("web"))))
 
-	return mux
+	return r
 }

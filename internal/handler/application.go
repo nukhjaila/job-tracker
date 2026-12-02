@@ -2,16 +2,17 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"job-tracker/internal/model"
-	"job-tracker/internal/storage"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"job-tracker/internal/model"
+	"job-tracker/internal/storage"
+
+	"github.com/gin-gonic/gin"
 )
 
 type ApplicationHandler struct {
@@ -19,232 +20,142 @@ type ApplicationHandler struct {
 }
 
 func NewApplicationHandler(st *storage.Storage) *ApplicationHandler {
-	return &ApplicationHandler{
-		storage: st,
-	}
+	return &ApplicationHandler{storage: st}
 }
 
-func (h *ApplicationHandler) GetApplications(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+func validStatus(s string) bool {
+	switch s {
+	case model.StatusWishlist, model.StatusApplied, model.StatusInterview,
+		model.StatusRejected, model.StatusOffer:
+		return true
+	}
+	return false
+}
+
+func parseID(c *gin.Context) (int, bool) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.String(http.StatusBadRequest, "Invalid application ID")
+		return 0, false
+	}
+	return id, true
+}
+
+func bindJSON(c *gin.Context, dst any) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	if err := c.ShouldBindJSON(dst); err != nil {
+		c.String(http.StatusBadRequest, "Invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func (h *ApplicationHandler) GetApplications(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
 	applications, err := h.storage.GetApplications(ctx)
 	if err != nil {
 		log.Printf("get applications: %v", err)
-		http.Error(
-			w,
-			"Failed to load applications",
-			http.StatusInternalServerError,
-		)
+		c.String(http.StatusInternalServerError, "Failed to load applications")
 		return
 	}
-
-	data, err := json.Marshal(applications)
-	if err != nil {
-		log.Printf("encode applications: %v", err)
-		http.Error(
-			w,
-			"Failed to encode applications",
-			http.StatusInternalServerError,
-		)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-
-	if _, err := w.Write(data); err != nil {
-		log.Printf("write applications response: %v", err)
-	}
+	c.JSON(http.StatusOK, applications)
 }
 
-func (h *ApplicationHandler) CreateApplication(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-
+func (h *ApplicationHandler) CreateApplication(c *gin.Context) {
 	var app model.Application
-
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(&app); err != nil {
-		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
-		return
-	}
-
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		http.Error(w, "Expected a single JSON object", http.StatusBadRequest)
+	if !bindJSON(c, &app) {
 		return
 	}
 
 	app.Company = strings.TrimSpace(app.Company)
 	app.Position = strings.TrimSpace(app.Position)
-
 	if app.Company == "" || app.Position == "" {
-		http.Error(
-			w,
-			"Company and position are required",
-			http.StatusBadRequest,
-		)
+		c.String(http.StatusBadRequest, "Company and position are required")
 		return
 	}
 	if app.Status == "" {
 		app.Status = model.StatusWishlist
 	}
-
-	switch app.Status {
-	case model.StatusWishlist,
-		model.StatusApplied,
-		model.StatusInterview,
-		model.StatusRejected,
-		model.StatusOffer:
-	default:
-		http.Error(w, "Invalid status", http.StatusBadRequest)
+	if !validStatus(app.Status) {
+		c.String(http.StatusBadRequest, "Invalid status")
 		return
 	}
-
 	if app.PositionInColumn < 0 {
-		http.Error(
-			w,
-			"Position in column must not be negative",
-			http.StatusBadRequest,
-		)
+		c.String(http.StatusBadRequest, "Position in column must not be negative")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
 	if err := h.storage.CreateApplication(ctx, &app); err != nil {
 		log.Printf("create application: %v", err)
-		http.Error(
-			w,
-			"Failed to create application",
-			http.StatusInternalServerError,
-		)
+		c.String(http.StatusInternalServerError, "Failed to create application")
 		return
 	}
-
-	data, err := json.Marshal(app)
-	if err != nil {
-		log.Printf("encode application: %v", err)
-		http.Error(
-			w,
-			"Failed to encode application",
-			http.StatusInternalServerError,
-		)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-
-	if _, err := w.Write(data); err != nil {
-		log.Printf("write application response: %v", err)
-	}
+	c.JSON(http.StatusCreated, app)
 }
 
-func (h *ApplicationHandler) DeleteApplication(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		http.Error(w, "Invalid application ID", http.StatusBadRequest)
+func (h *ApplicationHandler) DeleteApplication(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
-	err = h.storage.DeleteApplication(ctx, id)
-	if err != nil {
+	if err := h.storage.DeleteApplication(ctx, id); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			http.Error(
-				w,
-				"Application not found",
-				http.StatusNotFound,
-			)
+			c.String(http.StatusNotFound, "Application not found")
 			return
 		}
-
 		log.Printf("delete application: %v", err)
-		http.Error(
-			w,
-			"Failed to delete application",
-			http.StatusInternalServerError,
-		)
+		c.String(http.StatusInternalServerError, "Failed to delete application")
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	c.Status(http.StatusNoContent)
 }
 
-func (h *ApplicationHandler) UpdateApplicationStatus(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		http.Error(w, "Invalid application ID", http.StatusBadRequest)
+func (h *ApplicationHandler) UpdateApplicationStatus(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 
 	var input struct {
 		Status string `json:"status"`
 	}
-
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(&input); err != nil {
-		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
+	if !bindJSON(c, &input) {
+		return
+	}
+	if !validStatus(input.Status) {
+		c.String(http.StatusBadRequest, "Invalid status")
 		return
 	}
 
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		http.Error(w, "Expected a single JSON object", http.StatusBadRequest)
-		return
-	}
-
-	switch input.Status {
-	case model.StatusWishlist,
-		model.StatusApplied,
-		model.StatusInterview,
-		model.StatusRejected,
-		model.StatusOffer:
-	default:
-		http.Error(w, "Invalid status", http.StatusBadRequest)
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
-	err = h.storage.UpdateApplicationStatus(ctx, id, input.Status)
-	if err != nil {
+	if err := h.storage.UpdateApplicationStatus(ctx, id, input.Status); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			http.Error(
-				w,
-				"Application not found",
-				http.StatusNotFound,
-			)
+			c.String(http.StatusNotFound, "Application not found")
 			return
 		}
-
 		log.Printf("update application status: %v", err)
-		http.Error(
-			w,
-			"Failed to update application status",
-			http.StatusInternalServerError,
-		)
+		c.String(http.StatusInternalServerError, "Failed to update application status")
 		return
 	}
-
-	w.WriteHeader(http.StatusNoContent)
+	c.Status(http.StatusNoContent)
 }
 
-func (h *ApplicationHandler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		http.Error(w, "Invalid application ID", http.StatusBadRequest)
+func (h *ApplicationHandler) UpdateApplication(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 
 	var input struct {
 		Company          string     `json:"company"`
@@ -255,49 +166,22 @@ func (h *ApplicationHandler) UpdateApplication(w http.ResponseWriter, r *http.Re
 		Notes            string     `json:"notes"`
 		PositionInColumn int        `json:"position_in_column"`
 	}
-
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(&input); err != nil {
-		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
-		return
-	}
-
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		http.Error(w, "Expected a single JSON object", http.StatusBadRequest)
+	if !bindJSON(c, &input) {
 		return
 	}
 
 	input.Company = strings.TrimSpace(input.Company)
 	input.Position = strings.TrimSpace(input.Position)
-
 	if input.Company == "" || input.Position == "" {
-		http.Error(
-			w,
-			"Company and position are required",
-			http.StatusBadRequest,
-		)
+		c.String(http.StatusBadRequest, "Company and position are required")
 		return
 	}
-
-	switch input.Status {
-	case model.StatusWishlist,
-		model.StatusApplied,
-		model.StatusInterview,
-		model.StatusRejected,
-		model.StatusOffer:
-	default:
-		http.Error(w, "Invalid status", http.StatusBadRequest)
+	if !validStatus(input.Status) {
+		c.String(http.StatusBadRequest, "Invalid status")
 		return
 	}
-
 	if input.PositionInColumn < 0 {
-		http.Error(
-			w,
-			"Position in column must not be negative",
-			http.StatusBadRequest,
-		)
+		c.String(http.StatusBadRequest, "Position in column must not be negative")
 		return
 	}
 
@@ -312,44 +196,17 @@ func (h *ApplicationHandler) UpdateApplication(w http.ResponseWriter, r *http.Re
 		PositionInColumn: input.PositionInColumn,
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
-	err = h.storage.UpdateApplication(ctx, &app)
-	if err != nil {
+	if err := h.storage.UpdateApplication(ctx, &app); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			http.Error(
-				w,
-				"Application not found",
-				http.StatusNotFound,
-			)
+			c.String(http.StatusNotFound, "Application not found")
 			return
 		}
-
 		log.Printf("update application: %v", err)
-		http.Error(
-			w,
-			"Failed to update application",
-			http.StatusInternalServerError,
-		)
+		c.String(http.StatusInternalServerError, "Failed to update application")
 		return
 	}
-
-	data, err := json.Marshal(app)
-	if err != nil {
-		log.Printf("encode application: %v", err)
-		http.Error(
-			w,
-			"Failed to encode application",
-			http.StatusInternalServerError,
-		)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-
-	if _, err := w.Write(data); err != nil {
-		log.Printf("write application response: %v", err)
-	}
+	c.JSON(http.StatusOK, app)
 }
