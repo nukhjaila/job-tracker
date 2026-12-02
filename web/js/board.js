@@ -4,6 +4,7 @@ import { STATUSES, listApplications, updateStatus, deleteApplication } from './a
 import { initDnd } from './dnd.js';
 import { initForm, openForm } from './form.js';
 import { safeUrl, formatDateTime, showToast } from './utils.js';
+import { initReminders, refreshReminders } from './reminders.js';
 
 const boardEl = document.getElementById('board');
 const stateEl = document.getElementById('state');
@@ -268,6 +269,7 @@ function handleSaved(saved, wasEditing) {
   else items.push(saved);
   render();
   showToast(wasEditing ? 'Изменения сохранены.' : 'Отклик добавлен.');
+  refreshReminders();
 }
 
 // ---------- Удаление ----------
@@ -327,6 +329,7 @@ async function removeItem(id) {
     }
   } finally {
     deleting.delete(key);
+    refreshReminders();
     render();
     boardEl.focus({ preventScroll: true });
   }
@@ -370,6 +373,7 @@ async function moveItem(id, status) {
     }
   } finally {
     pendingMoves.delete(key);
+    refreshReminders();
     render();
   }
 }
@@ -379,6 +383,7 @@ async function moveItem(id, status) {
 buildColumns();
 initForm(handleSaved);
 initDnd(boardEl, { onMove: moveItem });
+initReminders();
 
 addBtn.addEventListener('click', () => openForm({ trigger: addBtn }));
 searchEl.addEventListener('input', render);

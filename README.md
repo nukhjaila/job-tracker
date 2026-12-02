@@ -2,7 +2,7 @@
 
 A personal Kanban board for tracking job and internship applications. Keep company details, vacancy links, interview dates and notes in one place, and move applications through your job search.
 
-Built with **Go, PostgreSQL and vanilla JavaScript**, without a frontend framework or build step.
+Built with **Go (Gin), PostgreSQL, Redis and vanilla JavaScript**. The whole stack starts with one `docker compose` command.
 
 ## Features
 
@@ -13,43 +13,42 @@ Built with **Go, PostgreSQL and vanilla JavaScript**, without a frontend framewo
 - Store company, position, vacancy URL, interview date and notes.
 - Search by company or position and view counts per column.
 - Responsive board with horizontal scrolling on smaller screens.
-- Custom deletion confirmation and compact notifications.
-- PostgreSQL persistence and server-side input validation.
+- **Redis cache** for the applications list with automatic invalidation on every change.
+- **Interview reminders**: a background goroutine finds interviews in the next 24 hours and passes them through a channel to a second goroutine that logs a reminder. The board also shows reminder popups in the bottom-right corner.
+- Graceful shutdown on `SIGINT` / `SIGTERM`.
+- Server-side input validation and plain-text error responses.
 - Failed status changes restore the previous column in the interface.
 
 ## Tech stack
 
 | Layer | Technology |
 | --- | --- |
-| Backend | Go 1.25+, standard library `net/http` |
+| Backend | Go 1.26, [Gin](https://github.com/gin-gonic/gin) |
 | Database | PostgreSQL 16, `pgx/v5`, connection pooling |
+| Cache | Redis 7, `go-redis/v9` |
 | Frontend | HTML, CSS, JavaScript ES modules, HTML5 Drag and Drop |
-| Local database environment | Docker Compose |
+| Infrastructure | Docker (multi-stage build), Docker Compose |
 
 ## Project structure
 
 ```text
 job-tracker/
-├── cmd/server/main.go          # Application entry point and HTTP server
+├── cmd/server/main.go          # Entry point, wiring, graceful shutdown
 ├── internal/
 │   ├── model/application.go    # Application model and status constants
 │   ├── storage/
 │   │   ├── postgres.go         # Database connection pool
 │   │   └── application.go      # SQL queries
+│   ├── cache/cache.go          # Redis cache (safe to use when disabled)
+│   ├── reminder/reminder.go    # Background interview reminders
 │   └── handler/
-│       ├── application.go      # HTTP handlers and validation
+│       ├── application.go      # Gin handlers, validation, cache invalidation
 │       └── router.go           # API routes and static file serving
-├── migrations/001_init.sql     # Initial database schema
-├── web/
-│   ├── index.html
-│   ├── css/style.css
-│   └── js/
-│       ├── api.js              # HTTP client
-│       ├── board.js            # Board rendering and state
-│       ├── dnd.js              # Drag and drop
-│       ├── form.js             # Create and edit dialog
-│       └── utils.js            # Dates, URL handling and notifications
-├── docker-compose.yml
+├── migrations/001_init.sql     # Database schema
+├── web/                        # Frontend (index.html, css/, js/)
+├── Dockerfile                  # Multi-stage image build
+├── docker-compose.yml          # PostgreSQL, Redis and the app
+├── .env.example                # Required environment variables
 ├── go.mod
 └── go.sum
 ```
@@ -58,69 +57,52 @@ job-tracker/
 
 ### Requirements
 
-- Go 1.25 or later.
 - Docker with Docker Compose.
-- Git.
+- Go 1.26 or later (only to run the app outside Docker).
 
-### 1. Get the source
+### Run everything with Docker (recommended)
 
-Clone this repository and open its directory in a terminal. Run the following commands from the project root, which contains `go.mod` and `web/`.
+1. Create your environment file and set your own database password:
 
-### 2. Start PostgreSQL
+   ```bash
+   cp .env.example .env
+   ```
 
-Review the local database credentials in `docker-compose.yml`, then start the database:
+   Replace `CHANGE_ME` with the same password in both `DB_PASSWORD` and `DATABASE_URL`.
 
-```bash
-docker compose up -d
-docker compose ps
-```
+2. Build and start PostgreSQL, Redis and the application:
 
-The database is exposed on host port **5433**. Wait until PostgreSQL is ready before applying the schema.
+   ```bash
+   docker compose up -d --build
+   docker compose ps
+   ```
 
-### 3. Apply the initial schema
+3. Open **http://localhost:8081/**.
 
-For Bash, Zsh or Git Bash:
+The schema from `migrations/` is applied automatically the first time PostgreSQL starts with an empty volume.
 
-```bash
-docker exec -i jobtracker-db psql -v ON_ERROR_STOP=1 -U tracker -d jobtracker < migrations/001_init.sql
-```
+Stop the stack with `docker compose down`. To also delete the database data, use `docker compose down -v`.
 
-For PowerShell:
+### Run the Go server locally
 
-```powershell
-Get-Content migrations/001_init.sql | docker exec -i jobtracker-db psql -v ON_ERROR_STOP=1 -U tracker -d jobtracker
-```
-
-This script creates the initial table. It does not upgrade an existing schema when its definition changes.
-
-### 4. Set the database connection
-
-Replace `YOUR_PASSWORD` with the password configured for your local database. URL-encode special characters in the password if needed.
-
-For Bash, Zsh or Git Bash:
+Start only the database, then run the server on the host:
 
 ```bash
-export DATABASE_URL='postgres://tracker:YOUR_PASSWORD@localhost:5433/jobtracker?sslmode=disable'
-```
-
-For PowerShell:
-
-```powershell
-$env:DATABASE_URL = "postgres://tracker:YOUR_PASSWORD@localhost:5433/jobtracker?sslmode=disable"
-```
-
-The application reads this environment variable directly. A `.env` file is **not loaded automatically**. The setting above applies only to the current terminal session.
-
-### 5. Run the application
-
-```bash
-go mod download
+docker compose up -d db
 go run ./cmd/server
 ```
 
-Open **http://localhost:8081/**. The Go server serves both the frontend and API. Do not open `index.html` directly or use a separate frontend server.
+Make sure the `app` container is not running, because both use port 8081. The server loads `.env` automatically if it exists. Redis is optional: when `REDIS_ADDR` is not set, the app works without a cache.
 
-Stop the application with **Ctrl+C**.
+## Configuration
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string (required). | — |
+| `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Credentials used by Docker Compose to create the database. | — |
+| `ADDR` | Address the HTTP server listens on. Compose sets `:8081`. | `localhost:8081` |
+| `REDIS_ADDR` | Redis address. Leave empty to disable caching. | empty |
+| `GIN_MODE` | Set to `release` in production. Compose sets it for the app. | `debug` |
 
 ## REST API
 
@@ -131,6 +113,7 @@ Stop the application with **Ctrl+C**.
 | PUT | `/api/applications/{id}` | `200 OK`, updated card |
 | PATCH | `/api/applications/{id}/status` | `204 No Content` |
 | DELETE | `/api/applications/{id}` | `204 No Content` |
+| GET | `/api/reminders` | `200 OK`, JSON array of interviews in the next 24 hours |
 
 Invalid input returns `400`; a missing card returns `404`; an unexpected server error returns `500`. Error bodies are plain text. Responses with status `204` have no body.
 
@@ -174,34 +157,60 @@ PUT replaces all editable fields. Omitted optional fields are cleared. Send `pos
 
 Interview dates use RFC3339 with a time zone, or `null` when unset. The frontend displays dates in the browser's local time zone.
 
+## How it works
+
+### Caching
+
+`GET /api/applications` is served from Redis under the key `applications:all` with a 60-second TTL. Every successful create, update, status change or delete removes the key, so the next read loads fresh data from PostgreSQL. If Redis is unavailable, errors are logged and requests fall back to the database.
+
+Inspect the cache:
+
+```bash
+docker compose exec redis redis-cli keys '*'
+docker compose exec redis redis-cli ttl applications:all
+```
+
+### Interview reminders
+
+On startup the server launches two goroutines connected by a buffered channel. The first checks PostgreSQL every minute for cards in the **Interview** column whose interview date falls within the next 24 hours and sends new ones to the channel. The second reads the channel and writes a `REMINDER:` line to the log:
+
+```bash
+docker compose logs -f app
+```
+
+Sent reminders are tracked in memory, so they repeat after a restart. Both goroutines stop when the server receives `SIGINT` or `SIGTERM`.
+
+The frontend polls `GET /api/reminders` every minute and after every change to a card, and shows a popup in the bottom-right corner for each interview in the next 24 hours. A popup stays until you close it; closed reminders are remembered in the browser's local storage and are removed automatically when the card is moved, deleted or rescheduled.
+
 ## Current scope
 
-- This is a single-user local application without authentication or per-user data isolation. Keep it local or place it behind access control before exposing a deployed instance.
+- This is a single-user application without authentication or per-user data isolation. Place it behind access control before exposing a deployed instance.
 - Drag and drop changes status only. Custom ordering within columns is not implemented.
-- The server currently listens on `localhost:8081`; configure the bind address appropriately before container deployment.
-- The schema is applied manually. There is no automatic migration runner.
+- The schema is applied only when the database volume is first created. There is no migration runner for later schema changes.
+- Reminders are shown on the board and written to the log. There is no email or Telegram delivery.
 - API behavior has been checked manually with curl and the browser; automated tests are a planned improvement.
 
 ## Troubleshooting
 
 | Problem | What to check |
 | --- | --- |
-| `DATABASE_URL environment variable is not set` | Set it in the same terminal used to run Go. |
-| Database connection refused | Check `docker compose ps`, database readiness and port `5433`. |
-| Password authentication failed | Check the credentials used when the database volume was first initialized. Editing Compose does not change an existing database password. |
-| `address already in use` | Stop the previous server or change its configured port. |
-| Frontend files return 404 | Start the application from the project root. |
-
-Database files persist in the Docker volume. `docker compose down -v` deletes that volume and its data.
+| `DATABASE_URL environment variable is not set` | Create `.env` from `.env.example`, or export the variable in the terminal running Go. |
+| `address already in use` | Another process uses port 8081, often the `app` container. Run `docker compose stop app` or change `ADDR`. |
+| Password authentication failed | The database keeps the password it was first created with. Run `docker compose down -v` to recreate it. |
+| Board shows "Failed to load applications" | Check `docker compose logs app`. The schema may be missing if the volume was created before `migrations/` was mounted. |
+| `redis disabled: ...` in the log | Check that the `redis` container is healthy, or leave `REDIS_ADDR` empty. |
 
 ## Roadmap
 
+- [x] Dockerfile and full Docker Compose setup.
+- [x] Redis cache for the applications list.
+- [x] Interview reminders in the background.
+- [x] Gin-based HTTP layer.
 - [ ] Persist custom card ordering.
 - [ ] Add automated API and storage tests.
-- [ ] Complete Dockerfile and Makefile.
-- [ ] Add automated migrations and deployment instructions.
+- [ ] Add automated migrations.
+- [ ] Persist reminder state and send reminders to Telegram or email.
 - [ ] Export applications to CSV.
-- [ ] Add interview reminders.
 
 ## Author
 

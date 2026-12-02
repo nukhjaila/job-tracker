@@ -469,6 +469,89 @@ dialog::backdrop { background: rgba(17, 17, 17, 0.55); }
   }
 }
 
+/* ---------- Напоминания ---------- */
+
+.reminders {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 190;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(320px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  pointer-events: none;
+}
+
+.reminder {
+  pointer-events: auto;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: var(--border);
+  border-left: 10px solid var(--yellow);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  animation: reminder-in 0.2s ease-out;
+}
+
+.reminder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.reminder-close {
+  padding: 2px 8px;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.reminder-close:hover { background: var(--yellow); }
+.reminder-close:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.reminder-who {
+  margin: 0 0 4px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.reminder-when {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.reminder-left {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-weight: 700;
+  background: var(--yellow);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+}
+
+@keyframes reminder-in {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reminder { animation: none; }
+}
+
 /* ---------- Адаптив ---------- */
 
 @media (max-width: 640px) {
@@ -476,6 +559,7 @@ dialog::backdrop { background: rgba(17, 17, 17, 0.55); }
   .toolbar { flex-wrap: wrap; }
   .search { flex-basis: 100%; }
   .btn-add { flex: 1; }
+  reminders { left: 20px; right: 20px; bottom: 76px; width: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

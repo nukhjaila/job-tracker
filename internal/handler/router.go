@@ -25,6 +25,8 @@ func NewRouter(st *storage.Storage, rc *cache.Cache) *gin.Engine {
 		api.DELETE("/:id", h.DeleteApplication)
 	}
 
+	r.GET("/api/reminders", h.GetReminders)
+
 	r.NoRoute(gin.WrapH(http.FileServer(http.Dir("web"))))
 
 	return r

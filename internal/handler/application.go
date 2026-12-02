@@ -233,3 +233,17 @@ func (h *ApplicationHandler) UpdateApplication(c *gin.Context) {
 	h.cache.Delete(ctx, applicationsKey)
 	c.JSON(http.StatusOK, app)
 }
+
+func (h *ApplicationHandler) GetReminders(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+
+	now := time.Now()
+	reminders, err := h.storage.GetUpcomingInterviews(ctx, now, now.Add(24*time.Hour))
+	if err != nil {
+		log.Printf("get reminders: %v", err)
+		c.String(http.StatusInternalServerError, "Failed to load reminders")
+		return
+	}
+	c.JSON(http.StatusOK, reminders)
+}
