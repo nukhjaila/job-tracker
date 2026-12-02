@@ -3,18 +3,19 @@ package handler
 import (
 	"net/http"
 
+	"job-tracker/internal/cache"
 	"job-tracker/internal/storage"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 )
 
-func NewRouter(st *storage.Storage) *gin.Engine {
+func NewRouter(st *storage.Storage, rc *cache.Cache) *gin.Engine {
 	binding.EnableDecoderDisallowUnknownFields = true
 
 	r := gin.Default()
 
-	h := NewApplicationHandler(st)
+	h := NewApplicationHandler(st, rc)
 	api := r.Group("/api/applications")
 	{
 		api.GET("", h.GetApplications)

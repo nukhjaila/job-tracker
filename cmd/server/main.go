@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"job-tracker/internal/cache"
 	"job-tracker/internal/handler"
 	"job-tracker/internal/storage"
 
@@ -27,6 +28,16 @@ func main() {
 	}
 	defer st.Close()
 
+	var rc *cache.Cache
+	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
+		rc, err = cache.New(context.Background(), addr)
+		if err != nil {
+			log.Printf("redis disabled: %v", err)
+			rc = nil
+		}
+	}
+	defer rc.Close()
+
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = "localhost:8081"
@@ -34,7 +45,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           handler.NewRouter(st),
+		Handler:           handler.NewRouter(st, rc),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

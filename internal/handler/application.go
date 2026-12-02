@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -9,18 +10,22 @@ import (
 	"strings"
 	"time"
 
+	"job-tracker/internal/cache"
 	"job-tracker/internal/model"
 	"job-tracker/internal/storage"
 
 	"github.com/gin-gonic/gin"
 )
 
+const applicationsKey = "applications:all"
+
 type ApplicationHandler struct {
 	storage *storage.Storage
+	cache   *cache.Cache
 }
 
-func NewApplicationHandler(st *storage.Storage) *ApplicationHandler {
-	return &ApplicationHandler{storage: st}
+func NewApplicationHandler(st *storage.Storage, rc *cache.Cache) *ApplicationHandler {
+	return &ApplicationHandler{storage: st, cache: rc}
 }
 
 func validStatus(s string) bool {
@@ -54,13 +59,27 @@ func (h *ApplicationHandler) GetApplications(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
+	if data, ok := h.cache.Get(ctx, applicationsKey); ok {
+		c.Data(http.StatusOK, "application/json; charset=utf-8", data)
+		return
+	}
+
 	applications, err := h.storage.GetApplications(ctx)
 	if err != nil {
 		log.Printf("get applications: %v", err)
 		c.String(http.StatusInternalServerError, "Failed to load applications")
 		return
 	}
-	c.JSON(http.StatusOK, applications)
+
+	data, err := json.Marshal(applications)
+	if err != nil {
+		log.Printf("encode applications: %v", err)
+		c.String(http.StatusInternalServerError, "Failed to encode applications")
+		return
+	}
+
+	h.cache.Set(ctx, applicationsKey, data, time.Minute)
+	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
 func (h *ApplicationHandler) CreateApplication(c *gin.Context) {
@@ -95,6 +114,7 @@ func (h *ApplicationHandler) CreateApplication(c *gin.Context) {
 		c.String(http.StatusInternalServerError, "Failed to create application")
 		return
 	}
+	h.cache.Delete(ctx, applicationsKey)
 	c.JSON(http.StatusCreated, app)
 }
 
@@ -116,6 +136,7 @@ func (h *ApplicationHandler) DeleteApplication(c *gin.Context) {
 		c.String(http.StatusInternalServerError, "Failed to delete application")
 		return
 	}
+	h.cache.Delete(ctx, applicationsKey)
 	c.Status(http.StatusNoContent)
 }
 
@@ -148,6 +169,7 @@ func (h *ApplicationHandler) UpdateApplicationStatus(c *gin.Context) {
 		c.String(http.StatusInternalServerError, "Failed to update application status")
 		return
 	}
+	h.cache.Delete(ctx, applicationsKey)
 	c.Status(http.StatusNoContent)
 }
 
@@ -208,5 +230,6 @@ func (h *ApplicationHandler) UpdateApplication(c *gin.Context) {
 		c.String(http.StatusInternalServerError, "Failed to update application")
 		return
 	}
+	h.cache.Delete(ctx, applicationsKey)
 	c.JSON(http.StatusOK, app)
 }
