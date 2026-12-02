@@ -27,8 +27,13 @@ func main() {
 	}
 	defer st.Close()
 
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		addr = "localhost:8081"
+	}
+
 	server := &http.Server{
-		Addr:              "localhost:8081",
+		Addr:              addr,
 		Handler:           handler.NewRouter(st),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -36,7 +41,7 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	log.Println("Server running at http://localhost:8081")
+	log.Printf("Server running at %s", addr)
 
 	if err := server.ListenAndServe(); err != nil &&
 		!errors.Is(err, http.ErrServerClosed) {
