@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"job-tracker/internal/model"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -159,4 +160,46 @@ func (s *Storage) UpdateApplicationStatus(ctx context.Context, id int, status st
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *Storage) GetUpcomingInterviews(ctx context.Context, from, to time.Time) ([]model.Application, error) {
+	query := `
+		SELECT
+			id, company, position, url, status, interview_date, notes,
+			position_in_column, created_at, updated_at
+		FROM applications
+		WHERE status = 'interview' AND interview_date BETWEEN $1 AND $2
+		ORDER BY interview_date
+	`
+
+	rows, err := s.pool.Query(ctx, query, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("get upcoming interviews: %w", err)
+	}
+	defer rows.Close()
+
+	applications := make([]model.Application, 0)
+	for rows.Next() {
+		var app model.Application
+		err := rows.Scan(
+			&app.ID,
+			&app.Company,
+			&app.Position,
+			&app.URL,
+			&app.Status,
+			&app.InterviewDate,
+			&app.Notes,
+			&app.PositionInColumn,
+			&app.CreatedAt,
+			&app.UpdatedAt,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("get upcoming interviews: %w", err)
+		}
+		applications = append(applications, app)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get upcoming interviews: %w", err)
+	}
+	return applications, nil
 }

@@ -6,10 +6,13 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"job-tracker/internal/cache"
 	"job-tracker/internal/handler"
+	"job-tracker/internal/reminder"
 	"job-tracker/internal/storage"
 
 	"github.com/joho/godotenv"
@@ -38,6 +41,11 @@ func main() {
 	}
 	defer rc.Close()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	reminder.Start(ctx, st, time.Minute, 24*time.Hour)
+
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = "localhost:8081"
@@ -54,8 +62,22 @@ func main() {
 
 	log.Printf("Server running at %s", addr)
 
-	if err := server.ListenAndServe(); err != nil &&
-		!errors.Is(err, http.ErrServerClosed) {
-		log.Printf("Server error: %v", err)
+	go func() {
+		if err := server.ListenAndServe(); err != nil &&
+			!errors.Is(err, http.ErrServerClosed) {
+			log.Printf("Server error: %v", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("Shutting down...")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Shutdown error: %v", err)
 	}
+
 }
