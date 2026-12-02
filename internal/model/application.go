@@ -6,7 +6,7 @@ const (
 	StatusWishlist  = "wishlist"
 	StatusApplied   = "applied"
 	StatusInterview = "interview"
-	StausRejected   = "rejected"
+	StatusRejected  = "rejected"
 	StatusOffer     = "offer"
 )
 
